@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { BookOpen, Check, FileText, Image, MessageCircleQuestion, Search, Sparkles, Wand2, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { BookOpen, Check, FileText, Image, MessageCircleQuestion, Mic, Search, Sparkles, Square, Wand2, X } from "lucide-react";
 import { Link, Navigate, useParams } from "react-router-dom";
 import { useDraft, useUpdateDraft } from "../api/drafts";
 import { Button } from "../components/ui/button";
@@ -8,6 +8,15 @@ import { Textarea } from "../components/ui/textarea";
 
 type Lens = "question" | "challenge" | "evidence" | "clarify" | "visual";
 type MarginNote = { id: string; lens: Lens; quote: string; body: string; status: "open" | "kept" | "dismissed" };
+type SpeechResultEvent = { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> };
+type BrowserRecognition = {
+  continuous: boolean; interimResults: boolean; lang: string;
+  onresult: ((event: SpeechResultEvent) => void) | null;
+  onend: (() => void) | null;
+  onerror: ((event: { error: string }) => void) | null;
+  start: () => void; stop: () => void;
+};
+type RecognitionConstructor = new () => BrowserRecognition;
 
 const lenses: Array<{ id: Lens; label: string; icon: typeof MessageCircleQuestion }> = [
   { id: "question", label: "Question", icon: MessageCircleQuestion }, { id: "challenge", label: "Challenge", icon: Sparkles },
@@ -34,6 +43,9 @@ export function DraftEditorPage() {
   const [activeLens, setActiveLens] = useState<Lens>("question");
   const [notes, setNotes] = useState<MarginNote[]>([]);
   const [baselineSaved, setBaselineSaved] = useState(false);
+  const [isDictating, setIsDictating] = useState(false);
+  const [voiceMessage, setVoiceMessage] = useState<string | null>(null);
+  const recognition = useRef<BrowserRecognition | null>(null);
 
   useEffect(() => { if (draft.data && !ready) { setTitle(draft.data.title ?? ""); setBody(draft.data.body ?? ""); setReady(true); } }, [draft.data, ready]);
   useEffect(() => {
@@ -64,11 +76,36 @@ export function DraftEditorPage() {
   }
   function setNoteStatus(id: string, status: MarginNote["status"]) { saveNotes(notes.map((note) => note.id === id ? { ...note, status } : note)); }
   function preserveBaseline() { localStorage.setItem(`humanfirst-baseline-${draftId}`, JSON.stringify({ title, body, createdAt: new Date().toISOString() })); setBaselineSaved(true); }
+  function toggleDictation() {
+    if (isDictating) { recognition.current?.stop(); return; }
+    const browserWindow = window as typeof window & { SpeechRecognition?: RecognitionConstructor; webkitSpeechRecognition?: RecognitionConstructor };
+    const Recognition = browserWindow.SpeechRecognition ?? browserWindow.webkitSpeechRecognition;
+    if (!Recognition) { setVoiceMessage("Voice dictation is unavailable in this browser. Try a current Chrome, Edge, or Safari."); return; }
+    const nextRecognition = new Recognition();
+    nextRecognition.continuous = true;
+    nextRecognition.interimResults = false;
+    nextRecognition.lang = navigator.language || "en-US";
+    nextRecognition.onresult = (event) => {
+      let transcript = "";
+      for (let index = event.resultIndex; index < event.results.length; index += 1) {
+        const result = event.results[index];
+        if (result.isFinal) transcript += result[0].transcript;
+      }
+      if (transcript) setBody((current) => `${current}${current.trim() ? " " : ""}${transcript.trim()}`);
+    };
+    nextRecognition.onerror = (event) => { setVoiceMessage(event.error === "not-allowed" ? "Microphone permission was not granted." : "Voice dictation paused. You can try again."); setIsDictating(false); };
+    nextRecognition.onend = () => setIsDictating(false);
+    recognition.current = nextRecognition;
+    setVoiceMessage(null);
+    setIsDictating(true);
+    navigator.vibrate?.(10);
+    nextRecognition.start();
+  }
 
   return <main className="hf-page min-h-screen text-foreground">
     <header className="flex h-14 items-center justify-between border-b border-border bg-[#f8f7f2] px-4 md:px-7">
       <div className="flex items-center gap-4"><Link to="/dashboard" className="grid h-7 w-7 place-items-center border border-foreground font-mono text-xs">H</Link><span className="hidden font-mono text-xs text-muted-foreground sm:block">DESK / {title || "UNTITLED"}</span></div>
-      <div className="flex items-center gap-4 font-mono text-xs text-muted-foreground"><span>{save.isPending || changed ? "SAVING" : "SAVED"}</span><span>{wordCount} WORDS</span></div>
+      <div className="flex items-center gap-4 font-mono text-xs text-muted-foreground"><button type="button" onClick={toggleDictation} className={`flex items-center gap-2 border px-2.5 py-1.5 transition ${isDictating ? "border-[#b14435] bg-[#f7ded7] text-[#8f3026]" : "border-border hover:bg-white"}`}><span className={isDictating ? "animate-pulse" : ""}>{isDictating ? <Square className="h-3 w-3 fill-current" /> : <Mic className="h-3.5 w-3.5" />}</span>{isDictating ? "STOP" : "DICTATE"}</button><span className="hidden sm:inline">{save.isPending || changed ? "SAVING" : "SAVED"}</span><span>{wordCount} WORDS</span></div>
     </header>
     <div className="grid min-h-[calc(100vh-3.5rem)] lg:grid-cols-[12rem_minmax(0,1fr)_20rem]">
       <aside className="hidden border-r border-border bg-[#f2f0e9] p-5 lg:flex lg:flex-col">
@@ -85,7 +122,7 @@ export function DraftEditorPage() {
             <div className="mt-4 flex items-center justify-between border-t border-border pt-3 font-mono text-xs text-muted-foreground"><span>{selection ? "TEXT SELECTED" : "SELECT A PASSAGE TO ASK A READER"}</span><span>{Math.max(1, Math.ceil(wordCount / 220))} MIN READ</span></div>
           </div>
         </div>
-        <div className="mx-auto mt-4 flex max-w-3xl flex-wrap items-center justify-between gap-3"><p className="font-mono text-xs text-muted-foreground">{baselineSaved ? "Your first version is preserved." : "Nothing is shared until you choose."}</p><Button disabled={!body.trim() || baselineSaved} onClick={preserveBaseline}>{baselineSaved ? <><Check className="mr-2 h-4 w-4" />Baseline saved</> : <><BookOpen className="mr-2 h-4 w-4" />Save original thought</>}</Button></div>
+        <div className="mx-auto mt-4 flex max-w-3xl flex-wrap items-center justify-between gap-3"><div><p className="font-mono text-xs text-muted-foreground">{baselineSaved ? "Your first version is preserved." : "Nothing is shared until you choose."}</p>{voiceMessage ? <p className="mt-2 text-xs text-[#8f3026]">{voiceMessage}</p> : null}</div><Button disabled={!body.trim() || baselineSaved} onClick={preserveBaseline}>{baselineSaved ? <><Check className="mr-2 h-4 w-4" />Baseline saved</> : <><BookOpen className="mr-2 h-4 w-4" />Save original thought</>}</Button></div>
       </section>
       <aside className="border-l border-border bg-[#f8f7f2] p-4 md:p-5">
         <p className="font-mono text-xs text-muted-foreground">CORRESPONDENCE</p><p className="mt-2 font-serif text-2xl leading-tight">Invite a sharper read.</p><p className="mt-2 text-sm leading-6 text-muted-foreground">Select a passage, then choose the kind of help you need.</p>
