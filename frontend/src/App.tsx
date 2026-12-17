@@ -8,7 +8,6 @@ import {
   DraftEditorPage,
 } from "./features/draft-flow";
 import { DraftPreviewPage } from "./routes/drafts/preview/DraftPreviewPage";
-import { MCPSetupPage } from "./routes/drafts/setup/MCPSetupPage";
 import { PublicReadPage } from "./routes/posts/read/PublicReadPage";
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
@@ -43,14 +42,7 @@ function AppRoutes() {
           </ProtectedRoute>
         }
       />
-      <Route
-        path="/drafts/:draftId/setup"
-        element={
-          <ProtectedRoute>
-            <MCPSetupPage />
-          </ProtectedRoute>
-        }
-      />
+      <Route path="/drafts/:draftId/setup" element={<Navigate to="/dashboard" replace />} />
       <Route
         path="/drafts/:draftId/preview"
         element={

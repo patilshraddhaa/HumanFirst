@@ -23,9 +23,7 @@ export function DraftTable({ drafts }: DraftTableProps) {
       <div className="divide-y divide-border">
         {drafts.map((draft) => {
           const title = (draft.title ?? "").trim() || "Untitled";
-          const continuePath = draft.locked_at
-            ? `/drafts/${draft.id}/setup`
-            : `/drafts/${draft.id}/edit`;
+          const continuePath = `/drafts/${draft.id}/edit`;
           const publicPath = continuePath;
 
           return (
